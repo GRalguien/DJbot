@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DJbot — Selecciona tu lista</title>
+  <title>DJbot — Spotify</title>
   <style>
     body {
       margin: 0;
@@ -16,11 +16,11 @@
       padding: 20px;
     }
     .card {
-      background: rgba(15, 20, 40, 0.85);
+      background: rgba(15, 20, 40, 0.9);
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 16px;
       padding: 28px;
-      max-width: 440px;
+      max-width: 420px;
       width: 100%;
       box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
     }
@@ -43,67 +43,199 @@
       padding: 12px 14px;
       border-radius: 10px;
       font-size: 1rem;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
+      box-sizing: border-box;
+      border: none;
+      cursor: pointer;
     }
     select {
       background: #111827;
       color: #fff;
       border: 1px solid #334155;
+      cursor: default;
     }
-    button {
+    .btn-spotify {
+      background: #1db954;
+      color: #09120e;
+      font-weight: 700;
+    }
+    .btn-spotify:hover {
+      background: #1ed760;
+    }
+    .btn-save {
       background: #7c3aed;
       color: #fff;
-      border: none;
       font-weight: 600;
-      cursor: pointer;
     }
-    button:hover {
+    .btn-save:hover {
       background: #6d28d9;
+    }
+    .btn-logout {
+      background: transparent;
+      color: #cbd5e1;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-size: 0.9rem;
     }
     .status {
       background: rgba(255, 255, 255, 0.08);
       padding: 12px;
       border-radius: 10px;
       font-size: 0.95rem;
+      margin-bottom: 12px;
+    }
+    .hidden {
+      display: none;
     }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>DJbot</h1>
-    <p>Elige la lista que quieres que suene cuando uses <strong>/play</strong> en llamada.</p>
 
-    <label for="playlist">Tu lista seleccionada</label>
-    <select id="playlist">
-      <option value="Chill & Lo-Fi">Chill &amp; Lo-Fi</option>
-      <option value="Electrónica / Club">Electrónica / Club</option>
-      <option value="Éxitos para llamada">Éxitos para llamada</option>
-      <option value="Synthwave Nocturno">Synthwave Nocturno</option>
-    </select>
+    <!-- Vista 1: Botón para ir a Spotify -->
+    <div id="loginView">
+      <p>Conecta tu cuenta de Spotify para cargar tus listas creadas y elegir cuál sonará con <strong>/play</strong>.</p>
+      <button id="spotifyLoginBtn" class="btn-spotify" type="button">
+        Seguir con Spotify
+      </button>
+    </div>
 
-    <button id="saveBtn" type="button">Guardar lista</button>
-
-    <div class="status" id="statusText">
-      Lista activa actual: <strong>Chill &amp; Lo-Fi</strong>
+    <!-- Vista 2: Listas del usuario tras iniciar sesión -->
+    <div id="playlistView" class="hidden">
+      <p id="welcomeText">Conectado a Spotify.</p>
+      <label for="playlist">Tus listas de Spotify</label>
+      <select id="playlist"></select>
+      <button id="saveBtn" class="btn-save" type="button">Guardar lista</button>
+      <div class="status" id="statusText">Selecciona una lista y pulsa guardar.</div>
+      <button id="logoutBtn" class="btn-logout" type="button">Cerrar sesión</button>
     </div>
   </div>
 
   <script>
-    const selectEl = document.getElementById("playlist");
+    // CAMBIA SOLO LO QUE ESTÁ ENTRE COMILLAS POR TU CLIENT ID DE SPOTIFY:
+    const CLIENT_ID = "288959901bbc41a2a4028d48fd56aed2";
+
+    const REDIRECT_URI = "https://gralguien.github.io/DJbot/web/";
+    const SCOPES = "playlist-read-private playlist-read-collaborative";
+
+    const loginView = document.getElementById("loginView");
+    const playlistView = document.getElementById("playlistView");
+    const spotifyLoginBtn = document.getElementById("spotifyLoginBtn");
+    const playlistSelect = document.getElementById("playlist");
     const saveBtn = document.getElementById("saveBtn");
     const statusText = document.getElementById("statusText");
+    const welcomeText = document.getElementById("welcomeText");
+    const logoutBtn = document.getElementById("logoutBtn");
 
-    const saved = localStorage.getItem("djbot_selected_playlist");
-    if (saved) {
-      selectEl.value = saved;
-      statusText.innerHTML = `Lista activa actual: <strong>${saved}</strong>`;
+    function randomText(len) {
+      const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+      const arr = crypto.getRandomValues(new Uint8Array(len));
+      return Array.from(arr, (n) => chars[n % chars.length]).join("");
+    }
+
+    async function makeChallenge(verifier) {
+      const data = new TextEncoder().encode(verifier);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      return btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replace(/=/g, "")
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_");
+    }
+
+    spotifyLoginBtn.addEventListener("click", async () => {
+      const verifier = randomText(64);
+      localStorage.setItem("spotify_verifier", verifier);
+      const challenge = await makeChallenge(verifier);
+
+      const url = new URL("https://accounts.spotify.com/authorize");
+      url.searchParams.set("response_type", "code");
+      url.searchParams.set("client_id", CLIENT_ID);
+      url.searchParams.set("scope", SCOPES);
+      url.searchParams.set("code_challenge_method", "S256");
+      url.searchParams.set("code_challenge", challenge);
+      url.searchParams.set("redirect_uri", REDIRECT_URI);
+
+      window.location.href = url.toString();
+    });
+
+    async function getTokenFromCode(code) {
+      const verifier = localStorage.getItem("spotify_verifier");
+      const res = await fetch("https://accounts.spotify.com/api/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          grant_type: "authorization_code",
+          code: code,
+          redirect_uri: REDIRECT_URI,
+          code_verifier: verifier
+        })
+      });
+      const data = await res.json();
+      if (data.access_token) {
+        localStorage.setItem("spotify_token", data.access_token);
+        window.history.replaceState({}, document.title, REDIRECT_URI);
+        return data.access_token;
+      }
+      return null;
+    }
+
+    async function showPlaylists(token) {
+      const meRes = await fetch("https://api.spotify.com/v1/me", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!meRes.ok) {
+        localStorage.removeItem("spotify_token");
+        return;
+      }
+      const me = await meRes.json();
+      welcomeText.innerHTML = `Hola, <strong>${me.display_name || "usuario"}</strong>. Elige tu lista:`;
+
+      const listRes = await fetch("https://api.spotify.com/v1/me/playlists?limit=50", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const listData = await listRes.json();
+      playlistSelect.innerHTML = "";
+
+      (listData.items || []).forEach((pl) => {
+        const option = document.createElement("option");
+        option.value = JSON.stringify({ id: pl.id, name: pl.name });
+        option.textContent = `${pl.name} (${pl.tracks.total} canciones)`;
+        playlistSelect.appendChild(option);
+      });
+
+      const saved = localStorage.getItem("djbot_selected_playlist");
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          statusText.innerHTML = `Lista guardada: <strong>${parsed.name}</strong>`;
+        } catch (_) {}
+      }
+
+      loginView.classList.add("hidden");
+      playlistView.classList.remove("hidden");
     }
 
     saveBtn.addEventListener("click", () => {
-      const chosen = selectEl.value;
-      localStorage.setItem("djbot_selected_playlist", chosen);
-      statusText.innerHTML = `Lista guardada: <strong>${chosen}</strong>`;
+      if (!playlistSelect.value) return;
+      localStorage.setItem("djbot_selected_playlist", playlistSelect.value);
+      const parsed = JSON.parse(playlistSelect.value);
+      statusText.innerHTML = `Lista guardada: <strong>${parsed.name}</strong>`;
     });
+
+    logoutBtn.addEventListener("click", () => {
+      localStorage.removeItem("spotify_token");
+      localStorage.removeItem("spotify_verifier");
+      playlistView.classList.add("hidden");
+      loginView.classList.remove("hidden");
+    });
+
+    (async () => {
+      const code = new URLSearchParams(window.location.search).get("code");
+      let token = localStorage.getItem("spotify_token");
+      if (code) token = await getTokenFromCode(code);
+      if (token) await showPlaylists(token);
+    })();
   </script>
 </body>
 </html>
